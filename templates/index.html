@@ -1,0 +1,1299 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TourGPT - 智能旅游路线规划</title>
+    <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css" rel="stylesheet">
+    <!-- 引入腾讯地图SDK -->
+    <script>
+        window.mapSDKLoaded = false;
+        window.mapSDKReady = false;
+    </script>
+    <script src="https://map.qq.com/api/js?v=2.exp&key=UEVBZ-J7VK4-6JFUO-K5OGJ-7KK2O-REB5Q" onload="window.mapSDKLoaded = true; window.mapSDKReady = true;" onerror="console.log('地图SDK加载失败')"></script>
+    <style>
+        * { font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif; }
+        .page { display: none; }
+        .page.active { display: block; }
+        .message-ai { background: #f3f4f6; color: #1f2937; border-radius: 18px 18px 18px 4px; }
+        .message-user { background: #2563eb; color: white; border-radius: 18px 18px 4px 18px; }
+        .typing-indicator span {
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            background: #9ca3af;
+            border-radius: 50%;
+            animation: bounce 1.4s infinite ease-in-out;
+        }
+        .typing-indicator span:nth-child(1) { animation-delay: -0.32s; }
+        .typing-indicator span:nth-child(2) { animation-delay: -0.16s; }
+        @keyframes bounce {
+            0%, 80%, 100% { transform: scale(0); }
+            40% { transform: scale(1); }
+        }
+        .card-hover:hover { transform: translateY(-4px); box-shadow: 0 12px 24px rgba(0,0,0,0.1); }
+        .fade-in { animation: fadeIn 0.3s ease-in; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .step-indicator.active { background: #2563eb; color: white; }
+        .step-indicator.completed { background: #10b981; color: white; }
+        #map-container { height: 500px; border-radius: 16px; overflow: hidden; }
+        .transit-card { cursor: pointer; transition: all 0.2s; }
+        .transit-card:hover { border-color: #2563eb; }
+        .transit-card.selected { border-color: #2563eb; background: #eff6ff; }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen">
+    <!-- 导航栏 -->
+    <nav class="bg-white shadow-sm sticky top-0 z-50">
+        <div class="max-w-6xl mx-auto px-4 py-4">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center gap-3 cursor-pointer" onclick="showPage('home')">
+                    <div class="w-10 h-10 bg-gradient-to-br from-blue-500 to-blue-700 rounded-xl flex items-center justify-center">
+                        <i class="fas fa-magic text-white text-lg"></i>
+                    </div>
+                    <span class="text-xl font-bold text-gray-800">TourGPT</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button onclick="showPage('home')" class="nav-btn px-4 py-2 rounded-lg text-gray-600 hover:bg-gray-100 transition" data-page="home">
+                        <i class="fas fa-home mr-2"></i>首页
+                    </button>
+                    <button onclick="showPage('destinations')" class="nav-btn px-4 py-2 rounded-lg text-gray-600 hover:bg-gray-100 transition" data-page="destinations">
+                        <i class="fas fa-compass mr-2"></i>目的地
+                    </button>
+                    <button onclick="showPage('planner')" class="nav-btn px-4 py-2 rounded-lg text-blue-600 bg-blue-50 transition" data-page="planner">
+                        <i class="fas fa-route mr-2"></i>路线规划
+                    </button>
+                    <button onclick="showPage('myroutes')" class="nav-btn px-4 py-2 rounded-lg text-gray-600 hover:bg-gray-100 transition" data-page="myroutes">
+                        <i class="fas fa-bookmark mr-2"></i>我的路线
+                    </button>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- 首页 -->
+    <div id="page-home" class="page active">
+        <section class="bg-gradient-to-br from-blue-600 via-blue-700 to-blue-900 text-white py-20">
+            <div class="max-w-6xl mx-auto px-4">
+                <div class="text-center mb-12">
+                    <h1 class="text-4xl lg:text-5xl font-bold mb-6">
+                        让 AI 帮你规划<br>
+                        <span class="text-yellow-300">完美旅程</span>
+                    </h1>
+                    <p class="text-lg text-blue-100 mb-8">
+                        基于 DeepSeek LLM + RAG 知识库 + 腾讯地图，为您打造专属旅游路线
+                    </p>
+                    <button onclick="showPage('planner')" class="bg-white text-blue-600 px-8 py-4 rounded-xl font-semibold hover:bg-blue-50 transition text-lg">
+                        <i class="fas fa-magic mr-2"></i>开始智能规划
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <section class="py-16">
+            <div class="max-w-6xl mx-auto px-4">
+                <h2 class="text-2xl font-bold mb-8">热门目的地</h2>
+                <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4" id="hot-cities"></div>
+            </div>
+        </section>
+
+        <section class="py-16 bg-white">
+            <div class="max-w-6xl mx-auto px-4">
+                <div class="flex items-center justify-between mb-8">
+                    <h2 class="text-2xl font-bold">热门景点</h2>
+                    <button onclick="showPage('destinations')" class="text-blue-600 hover:text-blue-700">
+                        查看全部 <i class="fas fa-arrow-right"></i>
+                    </button>
+                </div>
+                <div class="grid md:grid-cols-2 lg:grid-cols-4 gap-6" id="hot-attractions"></div>
+            </div>
+        </section>
+
+        <section class="py-16 bg-blue-50">
+            <div class="max-w-6xl mx-auto px-4 text-center">
+                <h2 class="text-2xl font-bold mb-8">核心能力</h2>
+                <div class="grid md:grid-cols-4 gap-6">
+                    <div class="bg-white p-6 rounded-2xl shadow-sm">
+                        <div class="w-14 h-14 bg-blue-100 rounded-xl flex items-center justify-center mx-auto mb-4">
+                            <i class="fas fa-brain text-2xl text-blue-600"></i>
+                        </div>
+                        <h3 class="font-bold mb-2">LLM 智能</h3>
+                        <p class="text-gray-600 text-sm">自然语言交互</p>
+                    </div>
+                    <div class="bg-white p-6 rounded-2xl shadow-sm">
+                        <div class="w-14 h-14 bg-blue-100 rounded-xl flex items-center justify-center mx-auto mb-4">
+                            <i class="fas fa-database text-2xl text-blue-600"></i>
+                        </div>
+                        <h3 class="font-bold mb-2">RAG 知识</h3>
+                        <p class="text-gray-600 text-sm">海量景点数据</p>
+                    </div>
+                    <div class="bg-white p-6 rounded-2xl shadow-sm">
+                        <div class="w-14 h-14 bg-blue-100 rounded-xl flex items-center justify-center mx-auto mb-4">
+                            <i class="fas fa-map text-2xl text-blue-600"></i>
+                        </div>
+                        <h3 class="font-bold mb-2">地图导航</h3>
+                        <p class="text-gray-600 text-sm">公交路线规划</p>
+                    </div>
+                    <div class="bg-white p-6 rounded-2xl shadow-sm">
+                        <div class="w-14 h-14 bg-blue-100 rounded-xl flex items-center justify-center mx-auto mb-4">
+                            <i class="fas fa-coins text-2xl text-blue-600"></i>
+                        </div>
+                        <h3 class="font-bold mb-2">智能预算</h3>
+                        <p class="text-gray-600 text-sm">自动费用计算</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <!-- 目的地页面 -->
+    <div id="page-destinations" class="page">
+        <div class="max-w-6xl mx-auto px-4 py-8">
+            <h1 class="text-3xl font-bold mb-8">探索目的地</h1>
+            
+            <div class="bg-white rounded-2xl p-4 mb-8 shadow-sm">
+                <div class="flex flex-col lg:flex-row gap-4">
+                    <div class="flex-1 relative">
+                        <i class="fas fa-search absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"></i>
+                        <input type="text" id="search-input" placeholder="搜索景点或城市..." 
+                               class="w-full pl-12 pr-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                               oninput="filterDestinations()">
+                    </div>
+                    <select id="city-filter" class="px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500" onchange="filterDestinations()">
+                        <option value="">全部城市</option>
+                        <option value="北京">北京</option>
+                        <option value="上海">上海</option>
+                        <option value="杭州">杭州</option>
+                        <option value="成都">成都</option>
+                        <option value="丽江">丽江</option>
+                        <option value="厦门">厦门</option>
+                        <option value="阿坝">阿坝</option>
+                        <option value="张家界">张家界</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-6" id="destinations-grid"></div>
+        </div>
+    </div>
+
+    <!-- 路线规划页面 -->
+    <div id="page-planner" class="page">
+        <div class="max-w-6xl mx-auto px-4 py-8">
+            <h1 class="text-3xl font-bold mb-8">智能路线规划</h1>
+            
+            <!-- 步骤指示器 -->
+            <div class="flex items-center justify-center mb-12">
+                <div class="flex items-center gap-4">
+                    <div class="step-indicator active w-10 h-10 rounded-full flex items-center justify-center font-bold" data-step="1">1</div>
+                    <div class="w-20 h-1 bg-gray-200 rounded" id="step-line-1"></div>
+                    <div class="step-indicator w-10 h-10 rounded-full flex items-center justify-center font-bold bg-gray-200" data-step="2">2</div>
+                    <div class="w-20 h-1 bg-gray-200 rounded" id="step-line-2"></div>
+                    <div class="step-indicator w-10 h-10 rounded-full flex items-center justify-center font-bold bg-gray-200" data-step="3">3</div>
+                </div>
+            </div>
+
+            <!-- 步骤1: 基本信息 -->
+            <div id="step-1" class="step-content">
+                <div class="max-w-2xl mx-auto">
+                    <div class="bg-white rounded-2xl p-8 shadow-sm">
+                        <h2 class="text-xl font-bold mb-6 text-center">设置旅行基本信息</h2>
+                        
+                        <div class="space-y-6">
+                            <div>
+                                <label class="block text-gray-700 font-medium mb-2">目的地</label>
+                                <select id="plan-destination" class="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                    <option value="">请选择目的地</option>
+                                    <option value="北京">北京</option>
+                                    <option value="上海">上海</option>
+                                    <option value="杭州">杭州</option>
+                                    <option value="成都">成都</option>
+                                    <option value="丽江">丽江</option>
+                                    <option value="厦门">厦门</option>
+                                    <option value="阿坝">阿坝</option>
+                                    <option value="张家界">张家界</option>
+                                </select>
+                            </div>
+                            
+                            <div>
+                                <label class="block text-gray-700 font-medium mb-2">旅行天数</label>
+                                <div class="flex gap-3 flex-wrap">
+                                    <button onclick="setDays(2)" class="day-btn px-6 py-3 border-2 border-gray-200 rounded-xl hover:border-blue-500 transition" data-days="2">2天</button>
+                                    <button onclick="setDays(3)" class="day-btn px-6 py-3 border-2 border-blue-500 bg-blue-50 rounded-xl" data-days="3">3天</button>
+                                    <button onclick="setDays(4)" class="day-btn px-6 py-3 border-2 border-gray-200 rounded-xl hover:border-blue-500 transition" data-days="4">4天</button>
+                                    <button onclick="setDays(5)" class="day-btn px-6 py-3 border-2 border-gray-200 rounded-xl hover:border-blue-500 transition" data-days="5">5天</button>
+                                    <button onclick="setDays(7)" class="day-btn px-6 py-3 border-2 border-gray-200 rounded-xl hover:border-blue-500 transition" data-days="7">7天</button>
+                                </div>
+                                <input type="hidden" id="plan-days" value="3">
+                            </div>
+                            
+                            <div>
+                                <label class="block text-gray-700 font-medium mb-2">预算范围</label>
+                                <div class="flex items-center gap-4">
+                                    <input type="range" id="plan-budget" min="1000" max="10000" step="500" value="3000" 
+                                           class="flex-1 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer"
+                                           oninput="updateBudgetDisplay()">
+                                    <span class="text-xl font-bold text-blue-600 w-32">¥<span id="budget-display">3000</span></span>
+                                </div>
+                                <div class="flex justify-between text-sm text-gray-500 mt-2">
+                                    <span>经济型</span>
+                                    <span>舒适型</span>
+                                    <span>豪华型</span>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <button onclick="startPlanning()" class="w-full mt-8 bg-blue-600 text-white py-4 rounded-xl font-semibold hover:bg-blue-700 transition text-lg">
+                            <i class="fas fa-magic mr-2"></i>开始 AI 规划
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 步骤2: AI 规划中 -->
+            <div id="step-2" class="step-content hidden">
+                <div class="max-w-2xl mx-auto">
+                    <div class="bg-white rounded-2xl p-8 shadow-sm text-center">
+                        <div class="w-20 h-20 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-6">
+                            <i class="fas fa-spinner fa-spin text-4xl text-blue-600"></i>
+                        </div>
+                        <h2 class="text-xl font-bold mb-4">AI 正在为您规划路线...</h2>
+                        <p class="text-gray-600">正在分析景点数据，生成最优行程安排</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 步骤3: 查看结果 -->
+            <div id="step-3" class="step-content hidden">
+                <div id="route-result"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 我的路线页面 -->
+    <div id="page-myroutes" class="page">
+        <div class="max-w-6xl mx-auto px-4 py-8">
+            <div class="flex items-center justify-between mb-8">
+                <div>
+                    <h1 class="text-3xl font-bold mb-2">我的路线</h1>
+                    <p class="text-gray-600">已保存的旅游路线</p>
+                </div>
+                <button onclick="showPage('planner')" class="bg-blue-600 text-white px-6 py-3 rounded-xl font-semibold hover:bg-blue-700 transition">
+                    <i class="fas fa-plus mr-2"></i>新建路线
+                </button>
+            </div>
+
+            <div id="routes-grid"></div>
+        </div>
+    </div>
+
+    <!-- 路线详情弹窗 -->
+    <div id="route-modal" class="fixed inset-0 bg-black/50 z-50 hidden items-center justify-center p-4 overflow-y-auto">
+        <div class="bg-white rounded-2xl max-w-5xl w-full my-8">
+            <div class="sticky top-0 bg-white p-6 border-b flex items-center justify-between rounded-t-2xl">
+                <h2 class="text-xl font-bold" id="modal-title">路线详情</h2>
+                <button onclick="closeModal()" class="text-gray-400 hover:text-gray-600">
+                    <i class="fas fa-times text-2xl"></i>
+                </button>
+            </div>
+            <div id="modal-content" class="p-6"></div>
+        </div>
+    </div>
+
+        <!-- 交通路线弹窗 -->
+    <div id="transit-modal" class="fixed inset-0 bg-black/50 z-50 hidden items-center justify-center p-4 overflow-y-auto">
+        <div class="bg-white rounded-2xl max-w-2xl w-full my-8 max-h-[80vh] flex flex-col">
+            <div class="sticky top-0 bg-white p-6 border-b flex items-center justify-between rounded-t-2xl">
+                <h2 class="text-xl font-bold text-gray-800"><i class="fas fa-route text-blue-500 mr-2"></i>交通路线</h2>
+                <button onclick="closeTransitModal()" class="text-gray-400 hover:text-gray-600">
+                    <i class="fas fa-times text-2xl"></i>
+                </button>
+            </div>
+            <div id="transit-modal-content" class="p-6 overflow-y-auto flex-1"></div>
+        </div>
+    </div>
+
+    <!-- 页脚 -->
+    <footer class="bg-gray-800 text-gray-300 py-8 mt-auto">
+        <div class="max-w-6xl mx-auto px-4 text-center">
+            <p class="text-lg font-semibold mb-2">TourGPT - 智能旅游路线规划</p>
+            <p class="text-sm text-gray-500">Powered by DeepSeek LLM + RAG + 腾讯地图</p>
+        </div>
+    </footer>
+
+    <script>
+        let destinations = [];
+        let myRoutes = [];
+        let currentPlanDays = 3;
+        let mapInstance = null;
+        let markers = [];
+        let routeOverlays = [];
+
+        document.addEventListener('DOMContentLoaded', async () => {
+            // 全局错误处理
+            window.addEventListener('error', (e) => {
+                if (e.message && e.message.includes('getBoundingClientRect')) {
+                    console.log('地图布局错误，已忽略');
+                    e.preventDefault();
+                }
+            });
+            
+            await loadDestinations();
+            await loadRoutes();
+            renderHotCities();
+            renderHotAttractions();
+        });
+
+        async function loadDestinations() {
+            try {
+                const res = await fetch('/api/destinations');
+                destinations = await res.json();
+            } catch (e) {
+                console.error('加载失败:', e);
+            }
+        }
+
+        async function loadRoutes() {
+            try {
+                const res = await fetch('/api/routes');
+                myRoutes = await res.json();
+            } catch (e) {
+                console.error('加载失败:', e);
+            }
+        }
+
+        function showPage(page) {
+            document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+            document.getElementById(`page-${page}`).classList.add('active');
+            
+            document.querySelectorAll('.nav-btn').forEach(btn => {
+                btn.classList.remove('bg-blue-50', 'text-blue-600');
+                btn.classList.add('text-gray-600');
+            });
+            document.querySelector(`[data-page="${page}"]`).classList.add('bg-blue-50', 'text-blue-600');
+            document.querySelector(`[data-page="${page}"]`).classList.remove('text-gray-600');
+
+            if (page === 'destinations') renderDestinations();
+            if (page === 'myroutes') renderRoutes();
+            if (page === 'planner') resetPlanner();
+        }
+
+        function renderHotCities() {
+            const cities = [...new Set(destinations.map(d => d.city))];
+            const container = document.getElementById('hot-cities');
+            container.innerHTML = cities.slice(0, 6).map((city, i) => `
+                <div onclick="selectCity('${city}')" class="group relative aspect-square rounded-2xl overflow-hidden cursor-pointer">
+                    <img src="https://picsum.photos/seed/city${i}/300/300" alt="${city}" 
+                         class="w-full h-full object-cover group-hover:scale-110 transition-transform duration-300">
+                    <div class="absolute inset-0 bg-gradient-to-t from-black/70 to-transparent"></div>
+                    <div class="absolute bottom-3 left-3 right-3">
+                        <p class="font-semibold text-white">${city}</p>
+                        <p class="text-xs text-gray-300">${destinations.filter(d => d.city === city).length} 个景点</p>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function selectCity(city) {
+            document.getElementById('plan-destination').value = city;
+            showPage('planner');
+        }
+
+        function renderHotAttractions() {
+            const container = document.getElementById('hot-attractions');
+            const hot = destinations.slice(0, 4);
+            container.innerHTML = hot.map(attr => `
+                <div class="bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition card-hover">
+                    <div class="aspect-video overflow-hidden">
+                        <img src="${attr.image}" alt="${attr.name}" class="w-full h-full object-cover">
+                    </div>
+                    <div class="p-4">
+                        <div class="flex items-center gap-2 mb-2">
+                            <span class="text-xs text-blue-600 bg-blue-50 px-2 py-1 rounded">${attr.city}</span>
+                        </div>
+                        <h3 class="font-semibold mb-2">${attr.name}</h3>
+                        <div class="flex items-center justify-between">
+                            <div class="flex items-center gap-1">
+                                <i class="fas fa-star text-yellow-400"></i>
+                                <span class="text-sm">${attr.rating}</span>
+                            </div>
+                            <span class="text-sm text-gray-500">${attr.price > 0 ? '¥' + attr.price : '免费'}</span>
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function renderDestinations() {
+            const container = document.getElementById('destinations-grid');
+            container.innerHTML = destinations.map(attr => `
+                <div class="bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition card-hover">
+                    <div class="aspect-video overflow-hidden">
+                        <img src="${attr.image}" alt="${attr.name}" class="w-full h-full object-cover">
+                    </div>
+                    <div class="p-5">
+                        <div class="flex items-center gap-2 mb-3">
+                            <span class="text-xs text-blue-600 bg-blue-50 px-2 py-1 rounded">${attr.city}</span>
+                            <span class="text-xs text-gray-500">${attr.type}</span>
+                        </div>
+                        <h3 class="text-lg font-semibold mb-2">${attr.name}</h3>
+                        <p class="text-gray-600 text-sm mb-4 line-clamp-2">${attr.description}</p>
+                        <div class="flex items-center justify-between pt-4 border-t">
+                            <div class="flex items-center gap-1">
+                                <i class="fas fa-star text-yellow-400"></i>
+                                <span class="font-semibold">${attr.rating}</span>
+                            </div>
+                            <span class="text-2xl font-bold text-blue-600">${attr.price > 0 ? '¥' + attr.price : '免费'}</span>
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function filterDestinations() {
+            const search = document.getElementById('search-input').value.toLowerCase();
+            const city = document.getElementById('city-filter').value;
+            const filtered = destinations.filter(d => {
+                const matchSearch = d.name.toLowerCase().includes(search) || d.city.toLowerCase().includes(search);
+                const matchCity = !city || d.city === city;
+                return matchSearch && matchCity;
+            });
+            const container = document.getElementById('destinations-grid');
+            container.innerHTML = filtered.map(attr => `
+                <div class="bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition">
+                    <div class="aspect-video overflow-hidden">
+                        <img src="${attr.image}" alt="${attr.name}" class="w-full h-full object-cover">
+                    </div>
+                    <div class="p-5">
+                        <div class="flex items-center gap-2 mb-3">
+                            <span class="text-xs text-blue-600 bg-blue-50 px-2 py-1 rounded">${attr.city}</span>
+                        </div>
+                        <h3 class="text-lg font-semibold mb-2">${attr.name}</h3>
+                        <div class="flex items-center justify-between pt-4">
+                            <div class="flex items-center gap-1">
+                                <i class="fas fa-star text-yellow-400"></i>
+                                <span class="font-semibold">${attr.rating}</span>
+                            </div>
+                            <span class="text-2xl font-bold text-blue-600">${attr.price > 0 ? '¥' + attr.price : '免费'}</span>
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function setDays(days) {
+            currentPlanDays = days;
+            document.getElementById('plan-days').value = days;
+            document.querySelectorAll('.day-btn').forEach(btn => {
+                btn.classList.remove('border-blue-500', 'bg-blue-50');
+                btn.classList.add('border-gray-200');
+                if (parseInt(btn.dataset.days) === days) {
+                    btn.classList.add('border-blue-500', 'bg-blue-50');
+                }
+            });
+        }
+
+        function updateBudgetDisplay() {
+            document.getElementById('budget-display').textContent = document.getElementById('plan-budget').value;
+        }
+
+        function updateStepIndicator(step) {
+            for (let i = 1; i <= 3; i++) {
+                const indicator = document.querySelector(`[data-step="${i}"]`);
+                const line = document.getElementById(`step-line-${i - 1}`);
+                if (i < step) {
+                    indicator.classList.remove('active');
+                    indicator.classList.add('completed');
+                    if (line) line.classList.add('bg-blue-500');
+                } else if (i === step) {
+                    indicator.classList.add('active');
+                    indicator.classList.remove('completed');
+                } else {
+                    indicator.classList.remove('active', 'completed');
+                    if (line) line.classList.remove('bg-blue-500');
+                }
+            }
+        }
+
+        function showStep(step) {
+            document.querySelectorAll('.step-content').forEach(s => s.classList.add('hidden'));
+            document.getElementById(`step-${step}`).classList.remove('hidden');
+            updateStepIndicator(step);
+        }
+
+        function resetPlanner() {
+            showStep(1);
+        }
+
+        async function startPlanning() {
+            const destination = document.getElementById('plan-destination').value;
+            const days = parseInt(document.getElementById('plan-days').value);
+            const budget = parseInt(document.getElementById('plan-budget').value);
+
+            if (!destination) {
+                alert('请选择目的地');
+                return;
+            }
+
+            showStep(2);
+
+            try {
+                const res = await fetch('/api/plan-route', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ destination, days, budget })
+                });
+                const data = await res.json();
+
+                if (data.success) {
+                    await fetch('/api/route', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(data.route)
+                    });
+                    await loadRoutes();
+                    renderRouteResult(data.route);
+                    showStep(3);
+                }
+            } catch (e) {
+                alert('规划失败，请重试');
+                showStep(1);
+            }
+        }
+
+        function renderRouteResult(route) {
+            const container = document.getElementById('route-result');
+            container.innerHTML = `
+                <div class="grid lg:grid-cols-2 gap-6">
+                    <!-- 左侧: 地图 -->
+                    <div>
+                        <div id="map-container" class="bg-gray-200"></div>
+                        
+                        <!-- 火车站/机场到景点 -->
+                        <div id="arrival-transit" class="mt-4 bg-blue-50 rounded-xl p-4">
+                            <h4 class="font-bold mb-3 text-blue-800"><i class="fas fa-train mr-2"></i>如何到达景点</h4>
+                            <div id="arrival-loading" class="text-center text-gray-500 py-4">
+                                <i class="fas fa-spinner fa-spin text-2xl"></i>
+                                <p class="mt-2 text-sm">加载交通信息...</p>
+                            </div>
+                            <div id="arrival-options" class="space-y-3"></div>
+                        </div>
+                        
+                        <!-- 景点间交通 -->
+                        <div class="mt-4">
+                            <h4 class="font-bold mb-3">景点间交通</h4>
+                            <div id="transit-options" class="space-y-2"></div>
+                        </div>
+                    </div>
+                    
+                    <!-- 右侧: 行程详情 -->
+                    <div>
+                        <div class="bg-white rounded-2xl shadow-sm overflow-hidden">
+                            <div class="bg-gradient-to-r from-blue-600 to-blue-700 p-6 text-white">
+                                <h2 class="text-2xl font-bold mb-2">${route.name}</h2>
+                                <div class="flex items-center gap-6 text-blue-100">
+                                    <span><i class="fas fa-map-marker-alt mr-2"></i>${route.destination}</span>
+                                    <span><i class="fas fa-calendar mr-2"></i>${route.days}天</span>
+                                    <span><i class="fas fa-coins mr-2"></i>¥${route.budget.total}</span>
+                                </div>
+                            </div>
+                            
+                            <div class="p-6">
+                                <h3 class="font-bold text-lg mb-4">费用预算</h3>
+                                <div class="grid grid-cols-4 gap-3 mb-6">
+                                    <div class="bg-gray-50 p-3 rounded-xl text-center">
+                                        <p class="text-gray-500 text-xs">交通</p>
+                                        <p class="font-bold text-blue-600">¥${route.budget.transport}</p>
+                                    </div>
+                                    <div class="bg-gray-50 p-3 rounded-xl text-center">
+                                        <p class="text-gray-500 text-xs">住宿</p>
+                                        <p class="font-bold text-blue-600">¥${route.budget.accommodation}</p>
+                                    </div>
+                                    <div class="bg-gray-50 p-3 rounded-xl text-center">
+                                        <p class="text-gray-500 text-xs">餐饮</p>
+                                        <p class="font-bold text-blue-600">¥${route.budget.food}</p>
+                                    </div>
+                                    <div class="bg-gray-50 p-3 rounded-xl text-center">
+                                        <p class="text-gray-500 text-xs">门票</p>
+                                        <p class="font-bold text-blue-600">¥${route.budget.tickets}</p>
+                                    </div>
+                                </div>
+                                
+                                <h3 class="font-bold text-lg mb-4">详细行程</h3>
+                                <div class="space-y-4 max-h-96 overflow-y-auto">
+                                    ${route.itinerary.map(day => `
+                                        <div class="border rounded-xl overflow-hidden">
+                                            <div class="bg-blue-50 p-3 font-bold text-blue-800">${day.date}</div>
+                                            <div class="p-3 space-y-2">
+                                                ${day.items.map(item => `
+                                                    <div class="flex items-start gap-3 text-sm">
+                                                        <span class="w-16 text-gray-500 font-medium shrink-0">${item.time}</span>
+                                                        <div class="flex-1 cursor-pointer ${item.lat && item.lng ? 'hover:text-blue-600' : ''}" ${item.lat && item.lng ? `onclick="showTransitModal('${route.destination}', '${item.attraction}', ${item.lat}, ${item.lng})"` : ''}>
+                                                            <p class="font-medium">${item.attraction}</p>
+                                                            <p class="text-xs text-gray-500">${item.duration} | ${item.tip}</p>
+                                                        </div>
+                                                        ${item.lat && item.lng ? `<button onclick="focusOnMap(${item.lat}, ${item.lng})" class="text-blue-600 text-xs"><i class="fas fa-map-marker-alt"></i></button>` : ''}
+                                                    </div>
+                                                `).join('')}
+                                            </div>
+                                        </div>
+                                    `).join('')}
+                                </div>
+                                
+                                <div class="mt-6 flex gap-4">
+                                    <button onclick="showPage('myroutes')" class="flex-1 bg-green-600 text-white py-3 rounded-xl font-semibold hover:bg-green-700 transition">
+                                        <i class="fas fa-bookmark mr-2"></i>查看我的路线
+                                    </button>
+                                    <button onclick="showStep(1)" class="px-6 py-3 border-2 border-gray-200 rounded-xl font-semibold hover:bg-gray-50 transition">
+                                        重新规划
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+            
+            // 初始化地图
+            initMap(route);
+        }
+
+        function initMap(route) {
+            // 检查地图SDK是否加载
+            if (!window.mapSDKReady || typeof qq === 'undefined') {
+                console.log('地图SDK未就绪，延迟初始化');
+                setTimeout(() => initMap(route), 500);
+                return;
+            }
+            
+            // 检查地图容器是否存在
+            const mapContainer = document.getElementById('map-container');
+            if (!mapContainer) {
+                console.log('地图容器不存在，跳过初始化');
+                return;
+            }
+            
+            // 确保容器可见且有尺寸
+            if (mapContainer.offsetWidth === 0 || mapContainer.offsetHeight === 0) {
+                console.log('地图容器无尺寸，延迟初始化');
+                setTimeout(() => initMap(route), 500);
+                return;
+            }
+            
+            // 清理旧地图
+            if (mapInstance) {
+                mapInstance = null;
+            }
+            
+            try {
+            
+            // 获取景点坐标
+            const points = [];
+            route.itinerary.forEach(day => {
+                day.items.forEach(item => {
+                    if (item.lat && item.lng) {
+                        points.push({
+                            lat: item.lat,
+                            lng: item.lng,
+                            name: item.attraction,
+                            time: item.time
+                        });
+                    }
+                });
+            });
+            
+            if (points.length === 0) {
+                document.getElementById('map-container').innerHTML = '<div class="flex items-center justify-center h-full text-gray-500"><p>该路线暂无坐标信息</p></div>';
+                return;
+            }
+            
+            // 计算中心点
+            const centerLat = points.reduce((sum, p) => sum + p.lat, 0) / points.length;
+            const centerLng = points.reduce((sum, p) => sum + p.lng, 0) / points.length;
+            
+            // 初始化地图
+            mapInstance = new qq.maps.Map(document.getElementById('map-container'), {
+                center: new qq.maps.LatLng(centerLat, centerLng),
+                zoom: 13
+            });
+            
+            // 添加标记
+            points.forEach((point, index) => {
+                const marker = new qq.maps.Marker({
+                    position: new qq.maps.LatLng(point.lat, point.lng),
+                    map: mapInstance,
+                    title: point.name
+                });
+                
+                const infoWindow = new qq.maps.InfoWindow({
+                    map: mapInstance
+                });
+                
+                qq.maps.event.addListener(marker, 'click', function() {
+                    infoWindow.open();
+                    infoWindow.setContent(`<div style="padding:10px;"><strong>${point.name}</strong><br/><span>${point.time}</span></div>`);
+                    infoWindow.setPosition(new qq.maps.LatLng(point.lat, point.lng));
+                });
+            });
+            
+            // 如果有多个点，绘制路线
+            if (points.length > 1) {
+                // 简化的路线显示（直线连接）
+                const polyline = new qq.maps.Polyline({
+                    path: points.map(p => new qq.maps.LatLng(p.lat, p.lng)),
+                    strokeColor: '#2563eb',
+                    strokeWeight: 3,
+                    map: mapInstance
+                });
+            }
+            
+            // 获取交通路线
+            loadTransitRoutes(points);
+            // 获取火车站/机场到景点路线
+            loadArrivalTransit(route);
+            } catch (e) {
+                console.log('地图初始化失败:', e);
+            }
+        }
+
+        async function loadArrivalTransit(route) {
+            const container = document.getElementById('arrival-options');
+            const loadingEl = document.getElementById('arrival-loading');
+            
+            // 获取第一个有坐标的景点作为目的地
+            let destPoint = null;
+            for (const day of route.itinerary) {
+                for (const item of day.items) {
+                    if (item.lat && item.lng) {
+                        destPoint = item;
+                        break;
+                    }
+                }
+                if (destPoint) break;
+            }
+            
+            if (!destPoint) {
+                loadingEl.innerHTML = '<p class="text-gray-500 text-sm">暂无坐标信息</p>';
+                return;
+            }
+            
+            try {
+                const res = await fetch(`/api/to-attraction?city=${encodeURIComponent(route.destination)}&destination=${encodeURIComponent(destPoint.attraction)}&dest_lat=${destPoint.lat}&dest_lng=${destPoint.lng}`);
+                const data = await res.json();
+                
+                if (!data.success) {
+                    loadingEl.innerHTML = '<p class="text-gray-500 text-sm">加载失败</p>';
+                    return;
+                }
+                
+                let html = '';
+                
+                // 显示火车站路线
+                if (data.fromStations && data.fromStations.length > 0) {
+                    html += '<div class="mb-3"><p class="text-sm font-semibold text-blue-700 mb-2"><i class="fas fa-train mr-1"></i>火车站</p>';
+                    data.fromStations.forEach(item => {
+                        if (item.routes && item.routes.length > 0) {
+                            const route = item.routes[0];
+                            html += `
+                                <div class="bg-white rounded-lg p-3 mb-2 border border-blue-100">
+                                    <p class="font-medium text-sm">${item.station.name}</p>
+                                    <div class="flex items-center gap-2 mt-1">
+                                        <span class="text-xs px-2 py-1 rounded bg-${route.type === 'subway' ? 'blue' : route.type === 'bus' ? 'green' : 'yellow'}-100 text-${route.type === 'subway' ? 'blue' : route.type === 'bus' ? 'green' : 'yellow'}-700">
+                                            <i class="fas fa-${route.type === 'subway' ? 'subway' : route.type === 'bus' ? 'bus' : 'car'} mr-1"></i>${route.title}
+                                        </span>
+                                        <span class="text-xs text-gray-500">约${route.duration}分钟</span>
+                                        <span class="text-xs font-medium text-blue-600 ml-auto">¥${route.cost}</span>
+                                    </div>
+                                </div>
+                            `;
+                        }
+                    });
+                    html += '</div>';
+                }
+                
+                // 显示机场路线
+                if (data.fromAirports && data.fromAirports.length > 0) {
+                    html += '<div><p class="text-sm font-semibold text-blue-700 mb-2"><i class="fas fa-plane mr-1"></i>机场</p>';
+                    data.fromAirports.forEach(item => {
+                        if (item.routes && item.routes.length > 0) {
+                            const route = item.routes[0];
+                            html += `
+                                <div class="bg-white rounded-lg p-3 mb-2 border border-blue-100">
+                                    <p class="font-medium text-sm">${item.airport.name}</p>
+                                    <div class="flex items-center gap-2 mt-1">
+                                        <span class="text-xs px-2 py-1 rounded bg-${route.type === 'subway' ? 'blue' : route.type === 'bus' ? 'green' : 'yellow'}-100 text-${route.type === 'subway' ? 'blue' : route.type === 'bus' ? 'green' : 'yellow'}-700">
+                                            <i class="fas fa-${route.type === 'subway' ? 'subway' : route.type === 'bus' ? 'bus' : 'car'} mr-1"></i>${route.title}
+                                        </span>
+                                        <span class="text-xs text-gray-500">约${route.duration}分钟</span>
+                                        <span class="text-xs font-medium text-blue-600 ml-auto">¥${route.cost}</span>
+                                    </div>
+                                </div>
+                            `;
+                        }
+                    });
+                    html += '</div>';
+                }
+                
+                if (html) {
+                    loadingEl.style.display = 'none';
+                    container.innerHTML = html;
+                } else {
+                    loadingEl.innerHTML = '<p class="text-gray-500 text-sm">该城市暂无车站/机场数据</p>';
+                }
+            } catch (e) {
+                console.log('加载到达路线失败:', e);
+                loadingEl.innerHTML = '<p class="text-gray-500 text-sm">加载失败</p>';
+            }
+        }
+
+        async function loadTransitRoutes(points) {
+            if (points.length < 2) return;
+            
+            const container = document.getElementById('transit-options');
+            container.innerHTML = '<div class="text-gray-500 text-sm">加载交通路线...</div>';
+            
+            try {
+                // 获取相邻景点间的路线
+                const routes = [];
+                for (let i = 0; i < points.length - 1; i++) {
+                    console.log('Requesting transit:', points[i].lat, points[i].lng, '->', points[i+1].lat, points[i+1].lng);
+                    const res = await fetch(`/api/transit?from_lat=${points[i].lat}&from_lng=${points[i].lng}&to_lat=${points[i+1].lat}&to_lng=${points[i+1].lng}`);
+                    const data = await res.json();
+                    console.log('Transit response:', data);
+                    
+                    // 添加延时，避免API频率限制
+                    await new Promise(resolve => setTimeout(resolve, 500));
+                    
+                    if (data.success && data.routes && data.routes.length > 0) {
+                        routes.push({
+                            from: points[i].name,
+                            to: points[i+1].name,
+                            options: data.routes
+                        });
+                    }
+                }
+                
+                if (routes.length === 0) {
+                    container.innerHTML = '<div class="text-gray-500 text-sm">暂无交通信息</div>';
+                    return;
+                }
+                
+                // 只显示第一段的路线选项
+                const firstRoute = routes[0];
+                container.innerHTML = `
+                    <div class="bg-gray-50 p-3 rounded-lg mb-3">
+                        <p class="text-sm text-gray-600"><i class="fas fa-route mr-1"></i> ${firstRoute.from} → ${firstRoute.to}</p>
+                    </div>
+                    ${firstRoute.options.map((opt, idx) => `
+                        <div class="transit-card border-2 border-gray-200 rounded-xl p-4 ${idx === 0 ? 'selected' : ''}" onclick="selectTransit(this, ${idx})">
+                            <div class="flex items-center justify-between">
+                                <div class="flex items-center gap-3">
+                                    <div class="w-10 h-10 rounded-full flex items-center justify-center ${
+                                        opt.type === 'subway' ? 'bg-blue-100 text-blue-600' :
+                                        opt.type === 'bus' ? 'bg-green-100 text-green-600' :
+                                        'bg-yellow-100 text-yellow-600'
+                                    }">
+                                        <i class="fas ${
+                                            opt.type === 'subway' ? 'fa-subway' :
+                                            opt.type === 'bus' ? 'fa-bus' : 'fa-car'
+                                        }"></i>
+                                    </div>
+                                    <div>
+                                        <p class="font-medium">${opt.title}</p>
+                                        <p class="text-sm text-gray-500">约${opt.duration}分钟 | ${opt.distance}米</p>
+                                    </div>
+                                </div>
+                                <div class="text-right">
+                                    <p class="font-bold text-blue-600">¥${opt.cost}</p>
+                                </div>
+                            </div>
+                            ${opt.segments ? `
+                                <div class="mt-3 pt-3 border-t space-y-1">
+                                    ${opt.segments.map(seg => `
+                                        <div class="flex items-center gap-2 text-sm">
+                                            <i class="fas ${
+                                                seg.mode === 'walking' ? 'fa-person-walking text-gray-400' :
+                                                seg.mode === 'bus' ? 'fa-bus text-green-500' :
+                                                seg.mode === 'subway' ? 'fa-subway text-blue-500' : 'fa-car text-yellow-500'
+                                            }" style="width:16px;"></i>
+                                            <span class="text-gray-600">${seg.instruction}</span>
+                                            <span class="text-gray-400 ml-auto">${seg.duration}分钟</span>
+                                        </div>
+                                    `).join('')}
+                                </div>
+                            ` : ''}
+                        </div>
+                    `).join('')}
+                `;
+            } catch (e) {
+                container.innerHTML = '<div class="text-red-500 text-sm">加载失败</div>';
+            }
+        }
+
+        function selectTransit(element, index) {
+            document.querySelectorAll('.transit-card').forEach(card => card.classList.remove('selected'));
+            element.classList.add('selected');
+        }
+
+        function focusOnMap(lat, lng) {
+            if (mapInstance) {
+                mapInstance.panTo(new qq.maps.LatLng(lat, lng));
+                mapInstance.setZoom(16);
+            }
+        }
+
+        function renderRoutes() {
+            const container = document.getElementById('routes-grid');
+            if (myRoutes.length === 0) {
+                container.innerHTML = `
+                    <div class="col-span-3 bg-white rounded-2xl p-12 text-center shadow-sm">
+                        <i class="fas fa-route text-5xl mb-4 text-gray-300"></i>
+                        <h2 class="text-xl font-semibold mb-2">还没有保存的路线</h2>
+                        <p class="text-gray-500 mb-6">使用 AI 规划您的第一次旅行吧</p>
+                        <button onclick="showPage('planner')" class="bg-blue-600 text-white px-8 py-3 rounded-xl font-semibold hover:bg-blue-700 transition">
+                            开始规划
+                        </button>
+                    </div>
+                `;
+                return;
+            }
+
+            container.innerHTML = myRoutes.map(route => `
+                <div class="bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition">
+                    <div class="bg-gradient-to-br from-blue-500 to-blue-700 p-6 text-white">
+                        <h3 class="text-xl font-bold mb-2">${route.name}</h3>
+                        <div class="flex items-center gap-4 text-blue-100 text-sm">
+                            <span><i class="fas fa-map-marker-alt mr-1"></i>${route.destination}</span>
+                            <span><i class="fas fa-calendar mr-1"></i>${route.days}天</span>
+                        </div>
+                    </div>
+                    <div class="p-6">
+                        <div class="flex justify-between items-center mb-4">
+                            <span class="text-gray-600">总预算</span>
+                            <span class="text-2xl font-bold text-blue-600">¥${route.budget?.total || 0}</span>
+                        </div>
+                        <div class="text-sm text-gray-500 mb-4">
+                            创建于 ${new Date(route.created_at).toLocaleDateString()}
+                        </div>
+                        <div class="flex gap-2">
+                            <button onclick="showRouteDetail('${route.id}')" class="flex-1 py-2 bg-blue-50 text-blue-600 rounded-lg text-sm font-medium hover:bg-blue-100">
+                                <i class="fas fa-eye mr-1"></i>查看详情
+                            </button>
+                            <button onclick="deleteRoute('${route.id}')" class="p-2 bg-red-50 rounded-lg hover:bg-red-100">
+                                <i class="fas fa-trash text-red-500"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        async function showRouteDetail(id) {
+            const route = myRoutes.find(r => r.id === id);
+            if (!route) return;
+            
+            document.getElementById('modal-title').textContent = route.name;
+            document.getElementById('modal-content').innerHTML = `
+                <div class="grid lg:grid-cols-2 gap-6">
+                    <div>
+                        <div id="detail-map-container" style="height:400px;border-radius:12px;" class="bg-gray-200"></div>
+                    </div>
+                    <div class="space-y-4">
+                        ${route.itinerary.map(day => `
+                            <div class="border rounded-xl overflow-hidden">
+                                <div class="bg-blue-50 p-3 font-bold">${day.date}</div>
+                                <div class="p-4 space-y-2">
+                                    ${day.items.map(item => `
+                                        <div class="flex items-center gap-3 text-sm">
+                                            <span class="w-16 text-gray-500 font-medium">${item.time}</span>
+                                            <span class="flex-1 font-medium">${item.attraction}</span>
+                                            ${item.lat && item.lng ? `<button onclick="focusDetailMap(${item.lat}, ${item.lng})" class="text-blue-600"><i class="fas fa-map-marker-alt"></i></button>` : ''}
+                                        </div>
+                                    `).join('')}
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+            `;
+            
+            // 初始化详情地图
+            initDetailMap(route);
+            
+            document.getElementById('route-modal').classList.remove('hidden');
+            document.getElementById('route-modal').classList.add('flex');
+        }
+
+        function initDetailMap(route) {
+            // 检查SDK
+            if (!window.mapSDKReady || typeof qq === 'undefined') {
+                setTimeout(() => initDetailMap(route), 500);
+                return;
+            }
+            
+            const container = document.getElementById('detail-map-container');
+            if (!container) {
+                console.log('详情地图容器不存在');
+                return;
+            }
+            
+            // 等待容器有尺寸
+            if (container.offsetWidth === 0 || container.offsetHeight === 0) {
+                setTimeout(() => initDetailMap(route), 300);
+                return;
+            }
+            
+            const points = [];
+            route.itinerary.forEach(day => {
+                day.items.forEach(item => {
+                    if (item.lat && item.lng) {
+                        points.push({ lat: item.lat, lng: item.lng, name: item.attraction });
+                    }
+                });
+            });
+            
+            if (points.length === 0) return;
+            
+            const centerLat = points.reduce((sum, p) => sum + p.lat, 0) / points.length;
+            const centerLng = points.reduce((sum, p) => sum + p.lng, 0) / points.length;
+            
+            try {
+                const map = new qq.maps.Map(container, {
+                center: new qq.maps.LatLng(centerLat, centerLng),
+                zoom: 13
+            });
+            
+            points.forEach((point, index) => {
+                const marker = new qq.maps.Marker({
+                    position: new qq.maps.LatLng(point.lat, point.lng),
+                    map: map,
+                    title: point.name
+                });
+                
+                const label = new qq.maps.Label({
+                    position: new qq.maps.LatLng(point.lat + 0.003, point.lng),
+                    content: `${index + 1}. ${point.name}`,
+                    map: map,
+                    style: {
+                        color: '#2563eb',
+                        fontSize: '12px',
+                        fontWeight: 'bold'
+                    }
+                });
+            });
+            
+            if (points.length > 1) {
+                new qq.maps.Polyline({
+                    path: points.map(p => new qq.maps.LatLng(p.lat, p.lng)),
+                    strokeColor: '#2563eb',
+                    strokeWeight: 3,
+                    map: map
+                });
+            }
+            } catch (e) {
+                console.log('地图初始化失败:', e);
+            }
+        }
+
+        function focusDetailMap(lat, lng) {
+            try {
+                const maps = qq.maps.Map.getAll();
+                const map = maps && maps.length > 1 ? maps[1] : null;
+                if (map) {
+                    map.panTo(new qq.maps.LatLng(lat, lng));
+                    map.setZoom(16);
+                }
+            } catch (e) {
+                console.log('地图定位失败:', e);
+            }
+        }
+
+        function closeModal() {
+            document.getElementById('route-modal').classList.add('hidden');
+            document.getElementById('route-modal').classList.remove('flex');
+        }
+
+        async function deleteRoute(id) {
+            if (!confirm('确定要删除这条路线吗？')) return;
+            await fetch(`/api/route/${id}`, { method: 'DELETE' });
+            await loadRoutes();
+            renderRoutes();
+        }
+
+        // 交通路线弹窗
+        let currentTransitPoint = null;
+
+        async function showTransitModal(city, attraction, lat, lng) {
+            currentTransitPoint = { city, attraction, lat, lng };
+            
+            const modal = document.getElementById('transit-modal');
+            const content = document.getElementById('transit-modal-content');
+            
+            content.innerHTML = `
+                <div class="text-center py-8">
+                    <i class="fas fa-spinner fa-spin text-3xl text-blue-500"></i>
+                    <p class="mt-4 text-gray-600">正在加载交通路线...</p>
+                </div>
+            `;
+            
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            
+            // 调用API获取交通路线
+            try {
+                const res = await fetch(`/api/to-attraction?city=${encodeURIComponent(city)}&destination=${encodeURIComponent(attraction)}&dest_lat=${lat}&dest_lng=${lng}`);
+                const data = await res.json();
+                
+                if (!data.success) {
+                    content.innerHTML = '<p class="text-center text-red-500 py-8">加载失败，请重试</p>';
+                    return;
+                }
+                
+                let html = `
+                    <div class="mb-4">
+                        <h3 class="text-lg font-bold text-gray-800">从火车站到：${attraction}</h3>
+                    </div>
+                `;
+                
+                // 火车站路线
+                if (data.fromStations && data.fromStations.length > 0) {
+                    html += `<div class="mb-6">
+                        <h4 class="font-semibold text-blue-700 mb-3 flex items-center gap-2">
+                            <i class="fas fa-train"></i>火车站
+                        </h4>`;
+                    
+                    data.fromStations.forEach(item => {
+                        html += `
+                            <div class="bg-blue-50 rounded-xl p-4 mb-3">
+                                <p class="font-semibold text-gray-800 mb-2">${item.station.name}</p>
+                        `;
+                        
+                        if (item.routes && item.routes.length > 0) {
+                            // 显示具体线路标签
+                            const allLines = [];
+                            item.routes.forEach(r => {
+                                if (r.lines) allLines.push(...r.lines);
+                            });
+                            
+                            if (allLines.length > 0) {
+                                const uniqueLines = [...new Set(allLines)];
+                                html += `<div class="flex flex-wrap gap-1 mb-3">`;
+                                uniqueLines.slice(0, 6).forEach(line => {
+                                    const isSubway = line.includes('号线') || line.includes('地铁');
+                                    html += `<span class="inline-flex items-center px-2 py-1 rounded text-xs font-medium ${isSubway ? 'bg-blue-100 text-blue-700 border border-blue-300' : 'bg-green-100 text-green-700 border border-green-300'}">
+                                        <i class="fas fa-${isSubway ? 'subway' : 'bus'} mr-1"></i>${line}
+                                    </span>`;
+                                });
+                                html += `</div>`;
+                            }
+                            
+                            item.routes.slice(0, 2).forEach((route, idx) => {
+                                html += `
+                                    <div class="bg-white rounded-lg p-3 mb-2 ${idx > 0 ? 'border-t border-dashed' : ''}">
+                                        <div class="flex items-center justify-between mb-2">
+                                            <div class="flex-1">
+                                                <span class="font-semibold text-gray-800">${route.title}</span>
+                                            </div>
+                                            <span class="text-sm text-gray-500 ml-2">约${route.duration}分钟</span>
+                                            <span class="font-bold text-blue-600 ml-3">¥${route.cost}</span>
+                                        </div>
+                                        ${route.segments && route.segments.length > 0 ? `
+                                            <div class="text-xs text-gray-600 space-y-1 mt-2 bg-gray-50 rounded p-2">
+                                                ${route.segments.slice(0, 5).map(seg => `
+                                                    <div class="flex items-start gap-2">
+                                                        <i class="fas fa-${seg.mode === 'walking' ? 'person-walking text-gray-400' : seg.mode === 'bus' ? 'bus text-green-500' : seg.mode === 'subway' ? 'subway text-blue-500' : 'car text-yellow-500'} mt-0.5" style="width:14px;"></i>
+                                                        <span class="flex-1">${seg.instruction}</span>
+                                                        ${seg.duration ? `<span class="text-gray-400">${seg.duration}分钟</span>` : ''}
+                                                    </div>
+                                                `).join('')}
+                                                ${route.segments.length > 5 ? `<p class="text-gray-400 text-center mt-1">...共${route.segments.length}步</p>` : ''}
+                                            </div>
+                                        ` : ''}
+                                    </div>
+                                `;
+                            });
+                        } else {
+                            html += '<p class="text-sm text-gray-500">暂无路线信息</p>';
+                        }
+                        
+                        html += '</div>';
+                    });
+                    html += '</div>';
+                } else {
+                    html += '<p class="text-sm text-gray-500 mb-4">暂无火车站数据</p>';
+                }
+                
+                // 机场路线
+                html += `
+                    <div class="mb-4">
+                        <h4 class="font-semibold text-purple-700 mb-3 flex items-center gap-2">
+                            <i class="fas fa-plane"></i>机场
+                        </h4>
+                `;
+                
+                if (data.fromAirports && data.fromAirports.length > 0) {
+                    data.fromAirports.forEach(item => {
+                        html += `
+                            <div class="bg-purple-50 rounded-xl p-4 mb-3">
+                                <p class="font-semibold text-gray-800 mb-2">${item.airport.name}</p>
+                        `;
+                        
+                        if (item.routes && item.routes.length > 0) {
+                            item.routes.slice(0, 2).forEach((route, idx) => {
+                                html += `
+                                    <div class="bg-white rounded-lg p-3 mb-2 ${idx > 0 ? 'border-t' : ''}">
+                                        <div class="flex items-center justify-between mb-2">
+                                            <span class="inline-flex items-center px-2 py-1 rounded text-xs font-medium ${
+                                                route.type === 'subway' ? 'bg-blue-100 text-blue-700' :
+                                                route.type === 'bus' ? 'bg-green-100 text-green-700' :
+                                                route.type === 'driving' ? 'bg-orange-100 text-orange-700' :
+                                                'bg-yellow-100 text-yellow-700'
+                                            }">
+                                                <i class="fas fa-${route.type === 'subway' ? 'subway' : route.type === 'bus' ? 'bus' : route.type === 'driving' ? 'car' : 'car'} mr-1"></i>
+                                                ${route.title}
+                                            </span>
+                                            <span class="text-sm text-gray-500">约${route.duration}分钟</span>
+                                            <span class="font-bold text-purple-600">¥${route.cost}</span>
+                                        </div>
+                                        ${route.segments && route.segments.length > 0 ? `
+                                            <div class="text-xs text-gray-600 space-y-1 mt-2">
+                                                ${route.segments.map(seg => `
+                                                    <div class="flex items-center gap-2">
+                                                        <i class="fas fa-${seg.mode === 'walking' ? 'person-walking text-gray-400' : seg.mode === 'bus' ? 'bus text-green-500' : seg.mode === 'subway' ? 'subway text-blue-500' : seg.mode === 'driving' ? 'car text-orange-500' : 'car text-yellow-500'}" style="width:14px;"></i>
+                                                        <span>${seg.instruction}</span>
+                                                        <span class="text-gray-400 ml-auto">${seg.duration}分钟</span>
+                                                    </div>
+                                                `).join('')}
+                                            </div>
+                                        ` : ''}
+                                    </div>
+                                `;
+                            });
+                        } else {
+                            html += '<p class="text-sm text-gray-500">暂无路线信息</p>';
+                        }
+                        
+                        html += '</div>';
+                    });
+                } else {
+                    html += '<p class="text-sm text-gray-500">暂无机场数据</p>';
+                }
+                
+                html += '</div>';
+                
+                content.innerHTML = html;
+                
+            } catch (e) {
+                console.error('加载交通路线失败:', e);
+                content.innerHTML = '<p class="text-center text-red-500 py-8">加载失败，请重试</p>';
+            }
+        }
+
+        function closeTransitModal() {
+            document.getElementById('transit-modal').classList.add('hidden');
+            document.getElementById('transit-modal').classList.remove('flex');
+        }
+    </script>
+</body>
+</html>
